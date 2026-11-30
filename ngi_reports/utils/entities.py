@@ -2,9 +2,10 @@
 
 import re
 import sys
-import numpy as np
-from collections import defaultdict, OrderedDict
+from collections import OrderedDict, defaultdict
 from datetime import datetime
+
+import numpy as np
 
 from ngi_reports.utils import statusdb
 
@@ -109,7 +110,7 @@ class Prep:
             if self.prep_info.get("library_validation"):
                 lib_valids = self.prep_info["library_validation"]
                 keys = sorted(
-                    [k for k in lib_valids.keys() if re.match(r"^[\d\-]*$", k)],
+                    [k for k in lib_valids if re.match(r"^[\d\-]*$", k)],
                     key=lambda k: datetime.strptime(
                         lib_valids[k]["start_date"], "%Y-%m-%d"
                     ),
@@ -267,7 +268,6 @@ class Flowcell:
                     f"Something went wrong while fetching Q30 for sample {sample} with "
                     f"barcode {barcode} in FC {self.name} at lane {lane}. Error was: \n{e}"
                 )
-                pass
 
             # Collect lanes of interest
             fc_lane_summary_lims = self.fc_details.get("lims_data", {}).get(
@@ -372,7 +372,6 @@ class Flowcell:
                     f"Something went wrong while fetching Q30 for sample {sample} with "
                     f"barcode {barcode} in FC {self.name} at lane {lane}. Error was: \n{e}"
                 )
-                pass
 
             # Collect lanes of interest
             fc_lane_summary_lims = self.fc_details.get("lims_data", {}).get(
@@ -494,21 +493,23 @@ class Flowcell:
                 self.average_read_length_passed[sample_id] = round(
                     self.sample_bases[sample_id] / self.sample_reads[sample_id]
                 )
-            elif split_files_by_barcode == "on":
-                if sample_id in barcode_name_alias_mismatches:
-                    self.sample_reads[sample_id] = float(
-                        barcode_name_alias_mismatches[sample_id].get(
-                            "basecalled_pass_read_count"
-                        )
+            elif (
+                split_files_by_barcode == "on"
+                and sample_id in barcode_name_alias_mismatches
+            ):
+                self.sample_reads[sample_id] = float(
+                    barcode_name_alias_mismatches[sample_id].get(
+                        "basecalled_pass_read_count"
                     )
-                    self.sample_bases[sample_id] = float(
-                        barcode_name_alias_mismatches[sample_id].get(
-                            "basecalled_pass_bases"
-                        )
+                )
+                self.sample_bases[sample_id] = float(
+                    barcode_name_alias_mismatches[sample_id].get(
+                        "basecalled_pass_bases"
                     )
-                    self.average_read_length_passed[sample_id] = (
-                        self.sample_bases[sample_id] / self.sample_reads[sample_id]
-                    )
+                )
+                self.average_read_length_passed[sample_id] = (
+                    self.sample_bases[sample_id] / self.sample_reads[sample_id]
+                )
 
         self.samples_run = ", ".join(names)
 
@@ -542,12 +543,12 @@ class Lane:
         lane_sum_lims = fc_lane_summary_lims.get(
             self.id, fc_lane_summary_lims.get("A", {})
         )
-        lane_sum_demux = [
+        lane_sum_demux = next(
             d for d in fc_lane_summary_demux if d["Lane"] == str(self.id)
-        ][0]
+        )
         pf_clusters = float(lane_sum_demux.get("PF Clusters", "0").replace(",", ""))
         mil_pf_clusters = round(pf_clusters / 1000000, 2)
-        self.cluster = "{:.2f}".format(mil_pf_clusters)
+        self.cluster = f"{mil_pf_clusters:.2f}"
         self.avg_qval = "{:.2f}".format(
             round(float(lane_sum_demux.get("% >= Q30bases", "0.00")), 2)
         )
@@ -558,7 +559,7 @@ class Lane:
                     for r in range(1, len(num_cycles) + 1)
                 ]
             )
-            self.phix = "{:.2f}".format(round(mean_phix, 2))
+            self.phix = f"{round(mean_phix, 2):.2f}"
         except TypeError:
             self.phix = None
         if kwargs.get("fc_phix", {}).get(FC_name, {}):
@@ -581,7 +582,7 @@ class Lane:
                 lane_sum_demux = d
         pf_polonies = float(lane_sum_demux.get("PFCount", "0"))
         mil_pf_polonies = round(pf_polonies / 1000000, 2)
-        self.polonies = "{:.2f}".format(mil_pf_polonies)
+        self.polonies = f"{mil_pf_polonies:.2f}"
         try:
             mean_phix = np.mean(
                 [
@@ -589,7 +590,7 @@ class Lane:
                     for r in range(1, len(num_cycles) + 1)
                 ]
             )
-            self.phix = "{:.2f}".format(round(mean_phix, 2))
+            self.phix = f"{round(mean_phix, 2):.2f}"
         except TypeError:
             self.phix = None
         if kwargs.get("fc_phix", {}).get(FC_name, {}):
@@ -676,7 +677,7 @@ class Project:
 
         if proj.get("source") != "lims":
             log.error(f"The source for data for project {project} is not LIMS.")
-            raise BaseException
+            raise ValueError(f"The source for data for project {project} is not LIMS.")
 
         proj_details = proj.get("details", {})
 
@@ -742,9 +743,7 @@ class Project:
             self.cluster = "unknown"
 
         self.best_practice = (
-            False
-            if proj_details.get("best_practice_bioinformatics", "No") == "No"
-            else True
+            proj_details.get("best_practice_bioinformatics", "No") != "No"
         )
         self.library_construction = self.get_library_method(
             self.ngi_name,
@@ -753,9 +752,7 @@ class Project:
             self.library_prep_option,
             log,
         )
-        self.is_finished_lib = (
-            True if "by user" in self.library_construction.lower() else False
-        )
+        self.is_finished_lib = "by user" in self.library_construction.lower()
 
         for key in self.accredited:
             self.accredited[key] = proj_details.get(f"accredited_({key})")
@@ -780,7 +777,7 @@ class Project:
             # Check if sample was sequenced. More accurate value will be calculated from flowcell yield.
             if (
                 not sample_info.get("details", {}).get("total_reads_(m)")
-                and not self.sequencer_manufacturer == "ont"
+                and self.sequencer_manufacturer != "ont"
             ):
                 log.warning(
                     f"Sample {sample_id} doesn't have total reads, "
@@ -825,17 +822,16 @@ class Project:
         sample_qval = defaultdict(dict)
 
         for fc in flowcell_info.values():
-            if (
-                fc["name"] in kwargs.get("exclude_fc")
-                or fc["run_name"] in kwargs.get("exclude_fc")
+            if fc["name"] in kwargs.get("exclude_fc") or fc["run_name"] in kwargs.get(
+                "exclude_fc"
             ):
                 continue
             if fc["db"] == "x_flowcells":
                 fcObj = Flowcell(fc, self.ngi_name, xcon)
                 fcObj.populate_illumina_flowcell(log, **kwargs)
-                for sample in fcObj.fc_sample_qvalues.keys():
+                for sample in fcObj.fc_sample_qvalues:
                     if sample_qval[sample]:
-                        for sample_run in fcObj.fc_sample_qvalues[sample].keys():
+                        for sample_run in fcObj.fc_sample_qvalues[sample]:
                             sample_qval[sample][sample_run] = fcObj.fc_sample_qvalues[
                                 sample
                             ][sample_run]
@@ -848,7 +844,7 @@ class Project:
                 if val == "no LIMS information":
                     continue
                 for fc_sample in fcObj.fc_sample_barcodes:
-                    if fc_sample in self.samples.keys():
+                    if fc_sample in self.samples:
                         for prep in self.samples[fc_sample].preps:
                             self.samples[fc_sample].preps[
                                 prep
@@ -867,9 +863,9 @@ class Project:
             elif fc["db"] == "element_runs":
                 fcObj = Flowcell(fc, self.ngi_name, elementcon)
                 fcObj.populate_element_flowcell(log, **kwargs)
-                for sample in fcObj.fc_sample_qvalues.keys():
+                for sample in fcObj.fc_sample_qvalues:
                     if sample_qval[sample]:
-                        for sample_run in fcObj.fc_sample_qvalues[sample].keys():
+                        for sample_run in fcObj.fc_sample_qvalues[sample]:
                             sample_qval[sample][sample_run] = fcObj.fc_sample_qvalues[
                                 sample
                             ][sample_run]
@@ -911,8 +907,8 @@ class Project:
                 "'yield_from_fc' option was given so will compute the yield from collected flowcells"
             )
             self.samples = OrderedDict(
-                    (key, val) for key, val in self.samples.items() if key in sample_qval
-                )
+                (key, val) for key, val in self.samples.items() if key in sample_qval
+            )
 
         # Calculate average Q30 over all lanes and flowcell
         max_total_reads = 0
@@ -930,7 +926,7 @@ class Project:
                         if total_bases
                         else float(total_qvalsbp)
                     )
-                    self.samples[sample].qscore = "{:.2f}".format(round(avg_qval, 2))
+                    self.samples[sample].qscore = f"{round(avg_qval, 2):.2f}"
                     # Sample has been sequenced and should be removed from the aborted/not sequenced list
                     if sample in self.aborted_samples:
                         log.info(
@@ -940,21 +936,21 @@ class Project:
                     # Get/overwrite yield from the FCs computed instead of statusDB value
                     if total_reads:
                         self.samples[sample].total_reads = total_reads
-                        if total_reads > max_total_reads:
-                            max_total_reads = total_reads
+                        max_total_reads = max(max_total_reads, total_reads)
                 except (TypeError, KeyError):
                     log.error(f"Could not calculate average Q30 for sample {sample}")
         else:
             for sample in sorted(self.samples.keys()):
                 total_reads = self.samples[sample].total_reads
-                if total_reads > max_total_reads:
-                    max_total_reads = total_reads
+                max_total_reads = max(max_total_reads, total_reads)
 
         # Cut down total reads to bite sized numbers
         self.samples_unit, samples_divisor = get_units_and_divisor(max_total_reads)
         for sample in self.samples:
-            self.samples[sample].total_reads = "{:.2f}".format(
-                self.samples[sample].total_reads / float(samples_divisor)
+            self.samples[
+                sample
+            ].total_reads = (
+                f"{self.samples[sample].total_reads / float(samples_divisor):.2f}"
             )
             if (
                 self.sequencer_manufacturer == "ont"
