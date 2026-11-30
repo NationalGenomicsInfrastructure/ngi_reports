@@ -45,6 +45,9 @@ class Sample:
         self.qscore = ""
         self.total_reads = 0.0
         self.read_length = 0.0
+        # Passed reads/bases summed over all ONT runs, used for the average read length
+        self.ont_passed_reads = 0.0
+        self.ont_passed_bases = 0.0
         self.flowcells = []
 
     def populate_sample(self, log, library_construction, **kwargs):
@@ -456,6 +459,7 @@ class Flowcell:
         self.fc_sample_barcodes = {}
         self.samples_run = ""
         self.sample_reads = {}
+        self.sample_bases = {}
         self.average_read_length_passed = {}
 
         barcode_name_alias_mismatches = {}
@@ -484,9 +488,11 @@ class Flowcell:
                 self.sample_reads[sample_id] = float(
                     yield_summary.get("basecalled_pass_read_count")
                 )
+                self.sample_bases[sample_id] = float(
+                    yield_summary.get("basecalled_pass_bases")
+                )
                 self.average_read_length_passed[sample_id] = round(
-                    float(yield_summary.get("basecalled_pass_bases"))
-                    / self.sample_reads[sample_id]
+                    self.sample_bases[sample_id] / self.sample_reads[sample_id]
                 )
             elif split_files_by_barcode == "on":
                 if sample_id in barcode_name_alias_mismatches:
@@ -495,13 +501,13 @@ class Flowcell:
                             "basecalled_pass_read_count"
                         )
                     )
-                    self.average_read_length_passed[sample_id] = (
-                        float(
-                            barcode_name_alias_mismatches[sample_id].get(
-                                "basecalled_pass_bases"
-                            )
+                    self.sample_bases[sample_id] = float(
+                        barcode_name_alias_mismatches[sample_id].get(
+                            "basecalled_pass_bases"
                         )
-                        / self.sample_reads[sample_id]
+                    )
+                    self.average_read_length_passed[sample_id] = (
+                        self.sample_bases[sample_id] / self.sample_reads[sample_id]
                     )
 
         self.samples_run = ", ".join(names)
@@ -819,7 +825,10 @@ class Project:
         sample_qval = defaultdict(dict)
 
         for fc in flowcell_info.values():
-            if fc["name"] in kwargs.get("exclude_fc"):
+            if (
+                fc["name"] in kwargs.get("exclude_fc")
+                or fc["run_name"] in kwargs.get("exclude_fc")
+            ):
                 continue
             if fc["db"] == "x_flowcells":
                 fcObj = Flowcell(fc, self.ngi_name, xcon)
@@ -845,12 +854,11 @@ class Project:
                                 prep
                             ].barcode = fcObj.fc_sample_barcodes[fc_sample]
                         try:
-                            self.samples[fc_sample].total_reads += float(
-                                fcObj.sample_reads[fc_sample]
-                            )
-                            self.samples[fc_sample].read_length += float(
-                                fcObj.average_read_length_passed[fc_sample]
-                            )
+                            fc_reads = float(fcObj.sample_reads[fc_sample])
+                            fc_bases = float(fcObj.sample_bases[fc_sample])
+                            self.samples[fc_sample].total_reads += fc_reads
+                            self.samples[fc_sample].ont_passed_reads += fc_reads
+                            self.samples[fc_sample].ont_passed_bases += fc_bases
                         except KeyError:
                             log.error(f"Could not find reads for sample {fc_sample}")
                     # TODO:
@@ -872,7 +880,10 @@ class Project:
                 log.error(f"Unkown database: {fc['db']}. Exiting.")
                 sys.exit(1)
 
-            self.flowcells[fcObj.name] = fcObj
+            # ONT flowcells can be reused (restarted run or a new run on the same
+            # flowcell), so key them on the unique run name instead of the flowcell ID
+            fc_key = fcObj.run_name if fc["db"] == "nanopore_runs" else fcObj.name
+            self.flowcells[fc_key] = fcObj
 
         if kwargs.get("barcode_from_fc"):
             if self.sequencer_manufacturer == "illumina":
@@ -945,10 +956,14 @@ class Project:
             self.samples[sample].total_reads = "{:.2f}".format(
                 self.samples[sample].total_reads / float(samples_divisor)
             )
-            if self.sequencer_manufacturer == "ont" and self.samples[sample].flowcells:
+            if (
+                self.sequencer_manufacturer == "ont"
+                and self.samples[sample].ont_passed_reads
+            ):
+                # Average read length over all runs, weighted by number of reads
                 self.samples[sample].read_length = "{:.2f}".format(
-                    self.samples[sample].read_length
-                    / len(self.samples[sample].flowcells)
+                    self.samples[sample].ont_passed_bases
+                    / self.samples[sample].ont_passed_reads
                 )
 
     def replace_barcodes(self, log):
