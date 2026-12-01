@@ -1,4 +1,8 @@
 # ngi_reports Version Log
+
+## 20261201.1
+Bugfix: include ONT runs with the same ID
+
 ## 20260922.1
 Changed wording in ONT report template for data processing.
 
