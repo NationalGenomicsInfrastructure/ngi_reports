@@ -178,19 +178,12 @@ class NanoporeRunConnection(GenericRunConnection):
     def __init__(self, dbname="nanopore_runs"):
         super(NanoporeRunConnection, self).__init__()
         self.dbname = dbname
-        # The view emits one (run_name, project_id) row per project on a run, so
-        # collect all project IDs per run rather than keeping only the last row
         self.proj_list = {}
         for row in self.connection.post_view(
             db=self.dbname, ddoc="names", view="project_ids_list", reduce=False
         ).get_result()["rows"]:
-            if not row["key"]:
-                continue
-            value = row["value"]
-            project_ids = value if isinstance(value, list) else [value]
-            self.proj_list.setdefault(row["key"], set()).update(
-                str(p) for p in project_ids if p
-            )
+            if row["key"]:
+                self.proj_list.setdefault(row["key"], set()).update(row["value"])
 
     def get_project_flowcell(
         self, project_id, open_date="2015-01-01", date_format="%Y-%m-%d"
