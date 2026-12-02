@@ -178,13 +178,12 @@ class NanoporeRunConnection(GenericRunConnection):
     def __init__(self, dbname="nanopore_runs"):
         super(NanoporeRunConnection, self).__init__()
         self.dbname = dbname
-        self.proj_list = {
-            row["key"]: row["value"]
-            for row in self.connection.post_view(
-                db=self.dbname, ddoc="names", view="project_ids_list", reduce=False
-            ).get_result()["rows"]
-            if row["key"]
-        }
+        self.proj_list = {}
+        for row in self.connection.post_view(
+            db=self.dbname, ddoc="names", view="project_ids_list", reduce=False
+        ).get_result()["rows"]:
+            if row["key"]:
+                self.proj_list.setdefault(row["key"], set()).update(row["value"])
 
     def get_project_flowcell(
         self, project_id, open_date="2015-01-01", date_format="%Y-%m-%d"
